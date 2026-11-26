@@ -1,5 +1,6 @@
 #pragma once
 
+#include <pybind11/numpy.h>
 #include <pybind11/operators.h>
 #include <pybind11/stl.h>
 
@@ -9,6 +10,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -213,6 +215,20 @@ inline void array_setitem(cthreads::linalg::Array<T>& self, py::handle key, py::
     throw py::type_error("item assignment requires a full integer index or a boolean mask");
 }
 
+inline void require_numpy() {
+    try {
+        py::module_::import("numpy"); // cached by Python after the first import
+    } catch (py::error_already_set& e) {
+        if (e.matches(PyExc_ImportError)) {
+            throw py::import_error(
+                "cthreads: NumPy is needed for this call but is not installed. "
+                "Install with: pip install cthreads[numpy]"
+            );
+        }
+        throw;
+    }
+}
+
 template<typename T>
 inline void bind_array(py::module_& m, const char* name) {
     using Arr = cthreads::linalg::Array<T>;
@@ -233,6 +249,79 @@ inline void bind_array(py::module_& m, const char* name) {
             },
             py::arg("data"),
             "Build from a nested Python list matching the array shape."
+        )
+        .def_static(
+            "from_numpy",
+            [](py::object obj) {
+                require_numpy(); // friendly error if numpy is missing
+                // ensure(): safe casts only (f32 -> f64 is fine, f64 -> f32 is refused),
+                // and a non-contiguous input is copied into C order.
+                auto in = py::array_t<T, py::array::c_style>::ensure(obj);
+                if (!in) {
+                    throw py::type_error(
+                        "from_numpy: cannot safely convert this input to the array dtype "
+                        "(use .astype(...) on the NumPy side first)"
+                    );
+                }
+                // linalg has no 0-d arrays (Shape({}).numel() is 0), so refuse instead of crashing
+                if (in.ndim() == 0) {
+                    throw py::value_error("from_numpy: 0-d arrays are not supported (use shape (1,))");
+                }
+                std::vector<size_t> dims(in.ndim());
+                for (py::ssize_t d = 0; d < in.ndim(); ++d) {
+                    dims[d] = static_cast<size_t>(in.shape(d)); // shape(d) is signed
+                }
+                Arr a{Shape(dims)};
+                // a.data() is writable, in.data() is C-contiguous, so one memcpy is enough
+                if (in.size() > 0) {
+                    std::memcpy(a.data(), in.data(), static_cast<size_t>(in.size()) * sizeof(T));
+                }
+                return a;
+            },
+            py::arg("array"),
+            "Build from a NumPy array (always copies, result is C-contiguous)."
+        )
+        .def(
+            "to_numpy",
+            [](const Arr& self, bool copy) {
+                require_numpy();
+                std::vector<py::ssize_t> shape(self.ndim());
+                std::vector<py::ssize_t> strides(self.ndim());
+                for (size_t d = 0; d < self.ndim(); ++d) {
+                    shape[d] = static_cast<py::ssize_t>(self.shape()[d]);
+                    // our strides are in elements, NumPy wants bytes
+                    strides[d] = static_cast<py::ssize_t>(self.strides()[d] * sizeof(T));
+                }
+                // The capsule owns a copy of the Array handle. That copy shares the
+                // storage (shared_ptr), so the memory lives as long as the NumPy array does.
+                py::capsule owner(new Arr(self), [](void* p) { delete static_cast<Arr*>(p); });
+                // numpy views the buffer: same memory, no copy (data() already includes the offset)
+                // ArrayBool stores uint8 0/1, which has the same byte layout as np.bool_
+                using NpT = std::conditional_t<std::is_same_v<T, uint8_t>, bool, T>;
+                py::array view(py::dtype::of<NpT>(), shape, strides, self.data(), owner);
+                if (copy) {
+                    return py::reinterpret_steal<py::object>(
+                        PyObject_CallMethod(view.ptr(), "copy", nullptr)
+                    );
+                }
+                return py::object(std::move(view));
+            },
+            py::arg("copy") = true,
+            "Convert to a NumPy array. copy=True (default) is independent, "
+            "copy=False shares memory with this array (writes show on both sides)."
+        )
+        .def(
+            "__array__",
+            [](py::object self, py::object dtype, py::object copy) {
+                // lets np.asarray(arr) / np.array(arr) work without cthreads knowing numpy
+                bool force_copy = !copy.is_none() && copy.cast<bool>();
+                py::object out = self.attr("to_numpy")(force_copy);
+                if (!dtype.is_none()) {
+                    out = out.attr("astype")(dtype, py::arg("copy") = false);
+                }
+                return out;
+            },
+            py::arg("dtype") = py::none(), py::arg("copy") = py::none()
         )
         .def("to_list", [](const Arr& self) {
             std::vector<size_t> idx(self.ndim(), 0);
@@ -419,4 +508,38 @@ inline void bind_linalg(py::module_& parent) {
     bind_array<float>(m, "ArrayF32");
     bind_array<double>(m, "ArrayF64");
     bind_array<int>(m, "ArrayI32");
+
+    // cthreads.linalg.from_numpy(x): picks the array class from x.dtype so the user never has to.
+    // Only lossless mappings are done automatically, anything else is refused with a hint.
+    m.def(
+        "from_numpy",
+        [m](py::object obj) {
+            require_numpy(); // friendly error if numpy is missing
+            py::array arr = py::array::ensure(obj); // accepts ndarray, lists, anything array-like
+            if (!arr) {
+                throw py::type_error("from_numpy: input is not array-like");
+            }
+            const char kind = arr.dtype().kind(); // numpy kind code: b, i, u, f, ...
+            const py::ssize_t size = arr.dtype().itemsize(); // bytes per element
+            const char* cls = nullptr;
+            if (kind == 'b') {
+                cls = "ArrayBool";
+            } else if (kind == 'f' && size <= 4) {
+                cls = "ArrayF32"; // float16 / float32
+            } else if (kind == 'f' && size == 8) {
+                cls = "ArrayF64";
+            } else if ((kind == 'i' && size <= 4) || (kind == 'u' && size <= 2)) {
+                cls = "ArrayI32"; // int8/16/32 and uint8/16 all fit into int32
+            } else {
+                throw py::type_error(
+                    "from_numpy: dtype " + std::string(py::str(arr.dtype())) +
+                    " has no lossless cthreads type (supported: bool, int8-32, uint8-16, "
+                    "float16-64). Convert first, e.g. x.astype('float32')"
+                );
+            }
+            return m.attr(cls).attr("from_numpy")(arr); // reuse the per-class converter
+        },
+        py::arg("array"),
+        "Convert a NumPy array to the matching cthreads array class (always copies)."
+    );
 }

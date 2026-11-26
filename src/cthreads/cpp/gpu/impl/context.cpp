@@ -344,83 +344,44 @@ namespace {
 
         // Device-level buffer / memory / transfer entry points (Issue 2).
         // Resolved after the logical device exists; GIPA still returns loader trampolines.
-        c.vkCreateBuffer = get_fn<PFN_vkCreateBuffer>(
-            c, c.instance, "vkCreateBuffer");
-        c.vkDestroyBuffer = get_fn<PFN_vkDestroyBuffer>(
-            c, c.instance, "vkDestroyBuffer");
-        c.vkGetBufferMemoryRequirements = get_fn<PFN_vkGetBufferMemoryRequirements>(
-            c, c.instance, "vkGetBufferMemoryRequirements");
-        c.vkAllocateMemory = get_fn<PFN_vkAllocateMemory>(
-            c, c.instance, "vkAllocateMemory");
-        c.vkFreeMemory = get_fn<PFN_vkFreeMemory>(
-            c, c.instance, "vkFreeMemory");
-        c.vkBindBufferMemory = get_fn<PFN_vkBindBufferMemory>(
-            c, c.instance, "vkBindBufferMemory");
-        c.vkMapMemory = get_fn<PFN_vkMapMemory>(
-            c, c.instance, "vkMapMemory");
-        c.vkUnmapMemory = get_fn<PFN_vkUnmapMemory>(
-            c, c.instance, "vkUnmapMemory");
-        c.vkCreateCommandPool = get_fn<PFN_vkCreateCommandPool>(
-            c, c.instance, "vkCreateCommandPool");
-        c.vkDestroyCommandPool = get_fn<PFN_vkDestroyCommandPool>(
-            c, c.instance, "vkDestroyCommandPool");
-        c.vkAllocateCommandBuffers = get_fn<PFN_vkAllocateCommandBuffers>(
-            c, c.instance, "vkAllocateCommandBuffers");
-        c.vkFreeCommandBuffers = get_fn<PFN_vkFreeCommandBuffers>(
-            c, c.instance, "vkFreeCommandBuffers");
-        c.vkResetCommandBuffer = get_fn<PFN_vkResetCommandBuffer>(
-            c, c.instance, "vkResetCommandBuffer");
-        c.vkBeginCommandBuffer = get_fn<PFN_vkBeginCommandBuffer>(
-            c, c.instance, "vkBeginCommandBuffer");
-        c.vkEndCommandBuffer = get_fn<PFN_vkEndCommandBuffer>(
-            c, c.instance, "vkEndCommandBuffer");
-        c.vkCmdCopyBuffer = get_fn<PFN_vkCmdCopyBuffer>(
-            c, c.instance, "vkCmdCopyBuffer");
-        c.vkCreateFence = get_fn<PFN_vkCreateFence>(
-            c, c.instance, "vkCreateFence");
-        c.vkDestroyFence = get_fn<PFN_vkDestroyFence>(
-            c, c.instance, "vkDestroyFence");
-        c.vkQueueSubmit = get_fn<PFN_vkQueueSubmit>(
-            c, c.instance, "vkQueueSubmit");
-        c.vkWaitForFences = get_fn<PFN_vkWaitForFences>(
-            c, c.instance, "vkWaitForFences");
-        c.vkResetFences = get_fn<PFN_vkResetFences>(
-            c, c.instance, "vkResetFences");
-        c.vkCreateShaderModule = get_fn<PFN_vkCreateShaderModule>(
-            c, c.instance, "vkCreateShaderModule");
-        c.vkDestroyShaderModule = get_fn<PFN_vkDestroyShaderModule>(
-            c, c.instance, "vkDestroyShaderModule");
-        c.vkCreateDescriptorSetLayout = get_fn<PFN_vkCreateDescriptorSetLayout>(
-            c, c.instance, "vkCreateDescriptorSetLayout");
-        c.vkDestroyDescriptorSetLayout =
-            get_fn<PFN_vkDestroyDescriptorSetLayout>(
-                c, c.instance, "vkDestroyDescriptorSetLayout");
-        c.vkCreatePipelineLayout = get_fn<PFN_vkCreatePipelineLayout>(
-            c, c.instance, "vkCreatePipelineLayout");
-        c.vkDestroyPipelineLayout = get_fn<PFN_vkDestroyPipelineLayout>(
-            c, c.instance, "vkDestroyPipelineLayout");
-        c.vkCreateComputePipelines = get_fn<PFN_vkCreateComputePipelines>(
-            c, c.instance, "vkCreateComputePipelines");
-        c.vkDestroyPipeline = get_fn<PFN_vkDestroyPipeline>(
-            c, c.instance, "vkDestroyPipeline");
-        c.vkCreateDescriptorPool = get_fn<PFN_vkCreateDescriptorPool>(
-            c, c.instance, "vkCreateDescriptorPool");
-        c.vkDestroyDescriptorPool = get_fn<PFN_vkDestroyDescriptorPool>(
-            c, c.instance, "vkDestroyDescriptorPool");
-        c.vkAllocateDescriptorSets = get_fn<PFN_vkAllocateDescriptorSets>(
-            c, c.instance, "vkAllocateDescriptorSets");
-        c.vkFreeDescriptorSets = get_fn<PFN_vkFreeDescriptorSets>(
-            c, c.instance, "vkFreeDescriptorSets");
-        c.vkUpdateDescriptorSets = get_fn<PFN_vkUpdateDescriptorSets>(
-            c, c.instance, "vkUpdateDescriptorSets");
-        c.vkCmdBindPipeline = get_fn<PFN_vkCmdBindPipeline>(
-            c, c.instance, "vkCmdBindPipeline");
-        c.vkCmdBindDescriptorSets = get_fn<PFN_vkCmdBindDescriptorSets>(
-            c, c.instance, "vkCmdBindDescriptorSets");
-        c.vkCmdDispatch = get_fn<PFN_vkCmdDispatch>(
-            c, c.instance, "vkCmdDispatch");
-        c.vkCmdPipelineBarrier = get_fn<PFN_vkCmdPipelineBarrier>(
-            c, c.instance, "vkCmdPipelineBarrier");
+        c.vkCreateBuffer = get_fn<PFN_vkCreateBuffer>(c, c.instance, "vkCreateBuffer");
+        c.vkDestroyBuffer = get_fn<PFN_vkDestroyBuffer>(c, c.instance, "vkDestroyBuffer");
+        c.vkGetBufferMemoryRequirements = get_fn<PFN_vkGetBufferMemoryRequirements>(c, c.instance, "vkGetBufferMemoryRequirements");
+        c.vkAllocateMemory = get_fn<PFN_vkAllocateMemory>(c, c.instance, "vkAllocateMemory");
+        c.vkFreeMemory = get_fn<PFN_vkFreeMemory>(c, c.instance, "vkFreeMemory");
+        c.vkBindBufferMemory = get_fn<PFN_vkBindBufferMemory>(c, c.instance, "vkBindBufferMemory");
+        c.vkMapMemory = get_fn<PFN_vkMapMemory>(c, c.instance, "vkMapMemory");
+        c.vkUnmapMemory = get_fn<PFN_vkUnmapMemory>(c, c.instance, "vkUnmapMemory");
+        c.vkCreateCommandPool = get_fn<PFN_vkCreateCommandPool>(c, c.instance, "vkCreateCommandPool");
+        c.vkDestroyCommandPool = get_fn<PFN_vkDestroyCommandPool>(c, c.instance, "vkDestroyCommandPool");
+        c.vkAllocateCommandBuffers = get_fn<PFN_vkAllocateCommandBuffers>(c, c.instance, "vkAllocateCommandBuffers");
+        c.vkFreeCommandBuffers = get_fn<PFN_vkFreeCommandBuffers>(c, c.instance, "vkFreeCommandBuffers");
+        c.vkResetCommandBuffer = get_fn<PFN_vkResetCommandBuffer>(c, c.instance, "vkResetCommandBuffer");
+        c.vkBeginCommandBuffer = get_fn<PFN_vkBeginCommandBuffer>(c, c.instance, "vkBeginCommandBuffer");
+        c.vkEndCommandBuffer = get_fn<PFN_vkEndCommandBuffer>(c, c.instance, "vkEndCommandBuffer");
+        c.vkCmdCopyBuffer = get_fn<PFN_vkCmdCopyBuffer>(c, c.instance, "vkCmdCopyBuffer");
+        c.vkCreateFence = get_fn<PFN_vkCreateFence>(c, c.instance, "vkCreateFence");
+        c.vkDestroyFence = get_fn<PFN_vkDestroyFence>(c, c.instance, "vkDestroyFence");
+        c.vkQueueSubmit = get_fn<PFN_vkQueueSubmit>(c, c.instance, "vkQueueSubmit");
+        c.vkWaitForFences = get_fn<PFN_vkWaitForFences>(c, c.instance, "vkWaitForFences");
+        c.vkResetFences = get_fn<PFN_vkResetFences>(c, c.instance, "vkResetFences");
+        c.vkCreateShaderModule = get_fn<PFN_vkCreateShaderModule>(c, c.instance, "vkCreateShaderModule");
+        c.vkDestroyShaderModule = get_fn<PFN_vkDestroyShaderModule>(c, c.instance, "vkDestroyShaderModule");
+        c.vkCreateDescriptorSetLayout = get_fn<PFN_vkCreateDescriptorSetLayout>(c, c.instance, "vkCreateDescriptorSetLayout");
+        c.vkDestroyDescriptorSetLayout = get_fn<PFN_vkDestroyDescriptorSetLayout>(c, c.instance, "vkDestroyDescriptorSetLayout");
+        c.vkCreatePipelineLayout = get_fn<PFN_vkCreatePipelineLayout>(c, c.instance, "vkCreatePipelineLayout");
+        c.vkDestroyPipelineLayout = get_fn<PFN_vkDestroyPipelineLayout>(c, c.instance, "vkDestroyPipelineLayout");
+        c.vkCreateComputePipelines = get_fn<PFN_vkCreateComputePipelines>(c, c.instance, "vkCreateComputePipelines");
+        c.vkDestroyPipeline = get_fn<PFN_vkDestroyPipeline>(c, c.instance, "vkDestroyPipeline");
+        c.vkCreateDescriptorPool = get_fn<PFN_vkCreateDescriptorPool>(c, c.instance, "vkCreateDescriptorPool");
+        c.vkDestroyDescriptorPool = get_fn<PFN_vkDestroyDescriptorPool>(c, c.instance, "vkDestroyDescriptorPool");
+        c.vkAllocateDescriptorSets = get_fn<PFN_vkAllocateDescriptorSets>(c, c.instance, "vkAllocateDescriptorSets");
+        c.vkFreeDescriptorSets = get_fn<PFN_vkFreeDescriptorSets>(c, c.instance, "vkFreeDescriptorSets");
+        c.vkUpdateDescriptorSets = get_fn<PFN_vkUpdateDescriptorSets>(c, c.instance, "vkUpdateDescriptorSets");
+        c.vkCmdBindPipeline = get_fn<PFN_vkCmdBindPipeline>(c, c.instance, "vkCmdBindPipeline");
+        c.vkCmdBindDescriptorSets = get_fn<PFN_vkCmdBindDescriptorSets>(c, c.instance, "vkCmdBindDescriptorSets");
+        c.vkCmdDispatch = get_fn<PFN_vkCmdDispatch>(c, c.instance, "vkCmdDispatch");
+        c.vkCmdPipelineBarrier = get_fn<PFN_vkCmdPipelineBarrier>(c, c.instance, "vkCmdPipelineBarrier");
 
         c.ready = true;
         // After device + PFNs + ready: reusable copy + launch pools.
