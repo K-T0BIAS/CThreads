@@ -1,9 +1,11 @@
 #include "../../headers/linalg/array.hpp"
 #include "../../headers/linalg/shape.hpp"
 #include "../../headers/linalg/tiling.hpp"
+#include "../../headers/linalg/index.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
@@ -293,7 +295,7 @@ size_t count_true(const Array<uint8_t>& mask) {
     size_t c = 0;
     std::vector<size_t> idx(mask.ndim(), 0);
     for (size_t t = 0; t < n; ++t) {
-        if (mask[Shape(idx)]) {
+        if (mask(idx).item()) { // it is always the case that this yields a vector of size 0 with one element
             ++c;
         }
         bump_index(idx, mask.shape());
@@ -319,7 +321,7 @@ void copy_slab(Array<T>& dest, size_t dest_row, const Array<T>& src, const std::
     }
     const size_t base = dest_row * trail_n;
     if (mnd == src.ndim()) {
-        dest[base] = src[Shape(full)];
+        dest.data()[base] = src(full).item();
         return;
     }
     std::vector<size_t> trail(src.ndim() - mnd, 0);
@@ -328,7 +330,7 @@ void copy_slab(Array<T>& dest, size_t dest_row, const Array<T>& src, const std::
         for (size_t i = 0; i < trail.size(); ++i) {
             full[mnd + i] = trail[i];
         }
-        dest[base + t] = src[Shape(full)];
+        dest.data()[base + t] = src(full).item();
         bump_index(trail, trail_shape);
     }
 }
@@ -342,7 +344,7 @@ void fill_slab(Array<T>& dest, const std::vector<size_t>& prefix, T value) {
         full[i] = prefix[i];
     }
     if (mnd == dest.ndim()) {
-        dest[Shape(full)] = value;
+        dest(full) = value;
         return;
     }
     std::vector<size_t> trail(dest.ndim() - mnd, 0);
@@ -351,7 +353,7 @@ void fill_slab(Array<T>& dest, const std::vector<size_t>& prefix, T value) {
         for (size_t i = 0; i < trail.size(); ++i) {
             full[mnd + i] = trail[i];
         }
-        dest[Shape(full)] = value;
+        dest(full) = value;
         bump_index(trail, trail_shape);
     }
 }
@@ -367,7 +369,7 @@ void write_slab(Array<T>& dest, const std::vector<size_t>& prefix, const Array<T
     std::vector<size_t> src_idx(src.ndim(), 0);
     src_idx[0] = src_row;
     if (mnd == dest.ndim()) {
-        dest[Shape(full)] = src[Shape(src_idx)];
+        dest(full) = src(src_idx);
         return;
     }
     std::vector<size_t> trail(dest.ndim() - mnd, 0);
@@ -377,7 +379,7 @@ void write_slab(Array<T>& dest, const std::vector<size_t>& prefix, const Array<T
             full[mnd + i] = trail[i];
             src_idx[1 + i] = trail[i];
         }
-        dest[Shape(full)] = src[Shape(src_idx)];
+        dest(full) = src(src_idx);
         bump_index(trail, trail_shape);
     }
 }
@@ -461,7 +463,7 @@ Array<uint8_t> compare_arrays(const Array<T>& a, const Array<T>& b, CmpOp op) {
                 );
             }
             for (; i < n; ++i) {
-                o[i] = cmp_scalar(pa[i], pb[i], op) ? 1 : 0;
+                out(i) = cmp_scalar(pa[i], pb[i], op) ? 1 : 0;
             }
             return out;
         } else if constexpr (std::is_same_v<T, double>) {
@@ -473,20 +475,19 @@ Array<uint8_t> compare_arrays(const Array<T>& a, const Array<T>& b, CmpOp op) {
                 );
             }
             for (; i < n; ++i) {
-                o[i] = cmp_scalar(pa[i], pb[i], op) ? 1 : 0;
+                out(i) = cmp_scalar(pa[i], pb[i], op) ? 1 : 0;
             }
             return out;
         }
 #endif
         for (size_t i = 0; i < n; ++i) {
-            o[i] = cmp_scalar(pa[i], pb[i], op) ? 1 : 0;
+            out(i) = cmp_scalar(pa[i], pb[i], op) ? 1 : 0;
         }
         return out;
     }
     std::vector<size_t> idx(a.ndim(), 0);
     for (size_t t = 0; t < n; ++t) {
-        const Shape s(idx);
-        out[s] = cmp_scalar(a[s], b[s], op) ? 1 : 0;
+        out(idx) = cmp_scalar(a(idx).item(), b(idx).item(), op) ? 1 : 0;
         bump_index(idx, a.shape());
     }
     return out;
@@ -529,8 +530,7 @@ Array<uint8_t> compare_value(const Array<T>& a, T value, CmpOp op) {
     }
     std::vector<size_t> idx(a.ndim(), 0);
     for (size_t t = 0; t < n; ++t) {
-        const Shape s(idx);
-        out[s] = cmp_scalar(a[s], value, op) ? 1 : 0;
+        out.data()[t] = cmp_scalar(a(idx).item(), value, op) ? 1 : 0;
         bump_index(idx, a.shape());
     }
     return out;
@@ -548,23 +548,22 @@ Array<uint8_t> mask_zip(const Array<uint8_t>& a, const Array<uint8_t>& b, Fn fn)
         const uint8_t* pb = b.data();
         uint8_t* o = out.data();
         for (size_t i = 0; i < n; ++i) {
-            o[i] = fn(pa[i], pb[i]) ? 1 : 0;
+            out(i) = fn(pa[i], pb[i]) ? 1 : 0;
         }
         return out;
     }
     std::vector<size_t> idx(a.ndim(), 0);
     for (size_t t = 0; t < n; ++t) {
-        const Shape s(idx);
-        out[s] = fn(a[s], b[s]) ? 1 : 0;
+        out(idx) = fn(a(idx).item(), b(idx).item()) ? 1 : 0;
         bump_index(idx, a.shape());
     }
     return out;
 }
 
-Shape matmul_index(const Shape& tensor_shape, size_t bi, size_t row, size_t col, bool broadcast_2d) {
+std::vector<size_t> matmul_index(const Shape& tensor_shape, size_t bi, size_t row, size_t col, bool broadcast_2d) {
     const size_t nd = tensor_shape.ndim();
     if (nd == 2 || broadcast_2d) {
-        return Shape(std::vector<size_t>{row, col});
+        return std::vector<size_t>{row, col};
     }
     std::vector<size_t> idx(nd);
     idx[nd - 2] = row;
@@ -574,7 +573,7 @@ Shape matmul_index(const Shape& tensor_shape, size_t bi, size_t row, size_t col,
         idx[d] = rest % tensor_shape[d];
         rest /= tensor_shape[d];
     }
-    return Shape(idx);
+    return idx;
 }
 
 } // namespace
@@ -600,7 +599,7 @@ T Array<T>::_fast_inner_product_scalar(const Array& lhs, const Array& rhs) {
     std::vector<size_t> ia(lhs.ndim(), 0);
     std::vector<size_t> ib(rhs.ndim(), 0);
     for (size_t t = 0; t < n; ++t) {
-        result += lhs[Shape(ia)] * rhs[Shape(ib)];
+        result += (lhs(ia) * rhs(ib)).item();
         bump_index(ia, lhs.shape());
         bump_index(ib, rhs.shape());
     }
@@ -730,20 +729,20 @@ void Array<T>::_fast_cross_product(Array& lhs, const Array& rhs) {
     std::vector<size_t> idx(nd, 0);
     for (size_t v = 0; v < n_vecs; ++v) {
         idx[nd - 1] = 0;
-        const T ax = lhs[Shape(idx)];
-        const T bx = rhs[Shape(idx)];
+        const T ax = lhs(idx).item();
+        const T bx = rhs(idx).item();
         idx[nd - 1] = 1;
-        const T ay = lhs[Shape(idx)];
-        const T by = rhs[Shape(idx)];
+        const T ay = lhs(idx).item();
+        const T by = rhs(idx).item();
         idx[nd - 1] = 2;
-        const T az = lhs[Shape(idx)];
-        const T bz = rhs[Shape(idx)];
+        const T az = lhs(idx).item();
+        const T bz = rhs(idx).item();
         idx[nd - 1] = 0;
-        lhs[Shape(idx)] = ay * bz - az * by;
+        lhs(idx) = ay * bz - az * by;
         idx[nd - 1] = 1;
-        lhs[Shape(idx)] = az * bx - ax * bz;
+        lhs(idx) = az * bx - ax * bz;
         idx[nd - 1] = 2;
-        lhs[Shape(idx)] = ax * by - ay * bx;
+        lhs(idx) = ax * by - ay * bx;
         if (nd == 1) {
             break;
         }
@@ -789,10 +788,10 @@ void Array<T>::_fast_matmul_scalar(Array& out, const Array& lhs, const Array& rh
             for (size_t j = 0; j < N; ++j) {
                 T sum = 0;
                 for (size_t k = 0; k < K; ++k) {
-                    sum += lhs[matmul_index(lhs.shape(), bi, i, k, broadcast_a)]
-                         * rhs[matmul_index(rhs.shape(), bi, k, j, broadcast_b)];
+                    sum += (lhs(matmul_index(lhs.shape(), bi, i, k, broadcast_a))
+                         * rhs(matmul_index(rhs.shape(), bi, k, j, broadcast_b))).item();
                 }
-                out[matmul_index(out.shape(), bi, i, j, false)] = sum;
+                out(matmul_index(out.shape(), bi, i, j, false)) = sum;
             }
         }
     }
@@ -1599,7 +1598,7 @@ void ewise_div_scalar_contig(T* out, const T* a, T value, size_t n) {
 template<typename T>
 void Array<T>::_fast_add(Array& lhs, const Array& rhs) {
     if (rhs.shape().numel() == 1 && lhs.shape().numel() != 1) { // if the rhs is a scalar, add it to the lhs
-        _fast_add(lhs, rhs[0]); // call the scalar overload
+        _fast_add(lhs, rhs.item()); // call the scalar overload
         return;
     }
     if (lhs.shape() != rhs.shape()) { // shapes must match
@@ -1609,8 +1608,7 @@ void Array<T>::_fast_add(Array& lhs, const Array& rhs) {
         std::vector<size_t> idx(lhs.ndim(), 0);
         const size_t n = lhs.shape().numel();
         for (size_t t = 0; t < n; ++t) {
-            const Shape s(idx);
-            lhs[s] += rhs[s];
+            lhs(idx) += rhs(idx);
             bump_index(idx, lhs.shape());
         }
         return;
@@ -1622,7 +1620,7 @@ void Array<T>::_fast_add(Array& lhs, const Array& rhs) {
 template<typename T>
 void Array<T>::_fast_sub(Array& lhs, const Array& rhs) {
     if (rhs.shape().numel() == 1 && lhs.shape().numel() != 1) {
-        _fast_sub(lhs, rhs[0]);
+        _fast_sub(lhs, rhs.item());
         return;
     }
     if (lhs.shape() != rhs.shape()) {
@@ -1632,8 +1630,7 @@ void Array<T>::_fast_sub(Array& lhs, const Array& rhs) {
         std::vector<size_t> idx(lhs.ndim(), 0);
         const size_t n = lhs.shape().numel();
         for (size_t t = 0; t < n; ++t) {
-            const Shape s(idx);
-            lhs[s] -= rhs[s];
+            lhs(idx) -= rhs(idx);
             bump_index(idx, lhs.shape());
         }
         return;
@@ -1645,7 +1642,7 @@ void Array<T>::_fast_sub(Array& lhs, const Array& rhs) {
 template<typename T>
 void Array<T>::_fast_mul(Array& lhs, const Array& rhs) {
     if (rhs.shape().numel() == 1 && lhs.shape().numel() != 1) {
-        _fast_mul(lhs, rhs[0]);
+        _fast_mul(lhs, rhs.item());
         return;
     }
     if (lhs.shape() != rhs.shape()) {
@@ -1655,8 +1652,7 @@ void Array<T>::_fast_mul(Array& lhs, const Array& rhs) {
         std::vector<size_t> idx(lhs.ndim(), 0);
         const size_t n = lhs.shape().numel();
         for (size_t t = 0; t < n; ++t) {
-            const Shape s(idx);
-            lhs[s] *= rhs[s];
+            lhs(idx) *= rhs(idx);
             bump_index(idx, lhs.shape());
         }
         return;
@@ -1668,7 +1664,7 @@ void Array<T>::_fast_mul(Array& lhs, const Array& rhs) {
 template<typename T>
 void Array<T>::_fast_div(Array& lhs, const Array& rhs) {
     if (rhs.shape().numel() == 1 && lhs.shape().numel() != 1) {
-        _fast_div(lhs, rhs[0]);
+        _fast_div(lhs, rhs.item());
         return;
     }
     if (lhs.shape() != rhs.shape()) {
@@ -1678,8 +1674,7 @@ void Array<T>::_fast_div(Array& lhs, const Array& rhs) {
         std::vector<size_t> idx(lhs.ndim(), 0);
         const size_t n = lhs.shape().numel();
         for (size_t t = 0; t < n; ++t) {
-            const Shape s(idx);
-            lhs[s] /= rhs[s];
+            lhs(idx) /= rhs(idx);
             bump_index(idx, lhs.shape());
         }
         return;
@@ -1694,8 +1689,7 @@ void Array<T>::_fast_neg(Array& lhs) {
         std::vector<size_t> idx(lhs.ndim(), 0);
         const size_t n = lhs.shape().numel();
         for (size_t t = 0; t < n; ++t) {
-            const Shape s(idx);
-            lhs[s] = -lhs[s];
+            lhs(idx) = -lhs(idx);
             bump_index(idx, lhs.shape());
         }
         return;
@@ -1710,7 +1704,7 @@ void Array<T>::_fast_add(Array& lhs, T value) {
         std::vector<size_t> idx(lhs.ndim(), 0);
         const size_t n = lhs.shape().numel();
         for (size_t t = 0; t < n; ++t) {
-            lhs[Shape(idx)] += value;
+            lhs(idx) += value;
             bump_index(idx, lhs.shape());
         }
         return;
@@ -1725,7 +1719,7 @@ void Array<T>::_fast_sub(Array& lhs, T value) {
         std::vector<size_t> idx(lhs.ndim(), 0);
         const size_t n = lhs.shape().numel();
         for (size_t t = 0; t < n; ++t) {
-            lhs[Shape(idx)] -= value;
+            lhs(idx) -= value;
             bump_index(idx, lhs.shape());
         }
         return;
@@ -1740,7 +1734,7 @@ void Array<T>::_fast_mul(Array& lhs, T value) {
         std::vector<size_t> idx(lhs.ndim(), 0);
         const size_t n = lhs.shape().numel();
         for (size_t t = 0; t < n; ++t) {
-            lhs[Shape(idx)] *= value;
+            lhs(idx) *= value;
             bump_index(idx, lhs.shape());
         }
         return;
@@ -1755,13 +1749,58 @@ void Array<T>::_fast_div(Array& lhs, T value) {
         std::vector<size_t> idx(lhs.ndim(), 0);
         const size_t n = lhs.shape().numel();
         for (size_t t = 0; t < n; ++t) {
-            lhs[Shape(idx)] /= value;
+            lhs(idx) /= value;
             bump_index(idx, lhs.shape());
         }
         return;
     }
     T* a = lhs.data();
     ewise_div_scalar_contig(a, a, value, lhs.shape().numel());
+}
+
+template<typename T>
+T Array<T>::_fast_sum(const Array& lhs) {
+    const size_t n = lhs.shape().numel();
+    if (n == 0) {
+        throw std::runtime_error("sum: empty array");
+    }
+    if (!lhs.is_contiguous()) { // sliced / transposed view
+        return _fast_sum(lhs.contiguous());
+    }
+    const T* data = lhs.data();
+    T sum = 0;
+    size_t i = 0;
+#ifdef __AVX2__
+    if constexpr (std::is_same_v<T, float>) {
+        __m256 acc = _mm256_setzero_ps();
+        for (; i + 8 <= n; i += 8) {
+            acc = _mm256_add_ps(acc, _mm256_loadu_ps(data + i));
+        }
+        alignas(32) float lanes[8];
+        _mm256_store_ps(lanes, acc);
+        for (float v : lanes) sum += v;
+    } else if constexpr (std::is_same_v<T, double>) {
+        __m256d acc = _mm256_setzero_pd();
+        for (; i + 4 <= n; i += 4) {
+            acc = _mm256_add_pd(acc, _mm256_loadu_pd(data + i));
+        }
+        alignas(32) double lanes[4];
+        _mm256_store_pd(lanes, acc);
+        for (double v : lanes) sum += v;
+    } else if constexpr (std::is_same_v<T, int32_t>) {
+        __m256i acc = _mm256_setzero_si256();
+        for (; i + 8 <= n; i += 8) {
+            acc = _mm256_add_epi32(acc, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(data + i)));
+        }
+        alignas(32) int32_t lanes[8];
+        _mm256_store_si256(reinterpret_cast<__m256i*>(lanes), acc);
+        for (int32_t v : lanes) sum += v;
+    }
+#endif
+    for (; i < n; ++i) { // leftovers, other types, or no AVX2
+        sum += data[i];
+    }
+    return sum;
 }
 
 #pragma endregion fast math operations
@@ -1786,7 +1825,7 @@ Array<T> Array<T>::matmul_scalar(const Array& other) const {
 
 template<typename T>
 void Array<T>::_matmul(const Array& other) {
-    *this = this->matmul(other);
+    this->rebind(this->matmul(other));
 }
 
 template<typename T>
@@ -1799,7 +1838,7 @@ Array<T> Array<T>::dot(const Array& other) const {
     if (this->ndim() == 1 && other.ndim() == 1) {
         T s = _fast_inner_product(*this, other);
         Array<T> out{Shape(size_t{1})};
-        out[0] = s;
+        out.data()[0] = s;
         return out;
     }
     if (this->_shape != other._shape) {
@@ -1814,7 +1853,7 @@ Array<T> Array<T>::dot(const Array& other) const {
         // rank-1 already handled; keep defensive
         T s = _fast_inner_product(*this, other);
         Array<T> out{Shape(size_t{1})};
-        out[0] = s;
+        out.data()[0] = s;
         return out;
     }
     Array<T> out{Shape(leading)};
@@ -1825,9 +1864,9 @@ Array<T> Array<T>::dot(const Array& other) const {
             T sum = 0;
             for (size_t k = 0; k < K; ++k) {
                 idx[nd - 1] = k;
-                sum += (*this)[Shape(idx)] * other[Shape(idx)];
+                sum += ((*this)(idx) * other(idx)).item();
             }
-            out[v] = sum;
+            out(v) = sum;
             idx[nd - 1] = 0;
             for (size_t d = nd - 1; d-- > 0; ) {
                 ++idx[d];
@@ -1886,7 +1925,7 @@ Array<T> Array<T>::dot(const Array& other) const {
             sum += a[k] * b[k];
         }
 #endif
-        out[i] = sum;
+        out.data()[i] = sum;
     }
     return out;
 }
@@ -1899,7 +1938,7 @@ Array<T> Array<T>::dot_scalar(const Array& other) const {
     if (this->ndim() == 1 && other.ndim() == 1) {
         T s = _fast_inner_product_scalar(*this, other);
         Array<T> out{Shape(size_t{1})};
-        out[0] = s;
+        out(0) = s;
         return out;
     }
     if (this->_shape != other._shape) {
@@ -1917,9 +1956,9 @@ Array<T> Array<T>::dot_scalar(const Array& other) const {
         T sum = 0;
         for (size_t k = 0; k < K; ++k) {
             idx[nd - 1] = k;
-            sum += (*this)[Shape(idx)] * other[Shape(idx)];
+            sum += ((*this)(idx) * other(idx)).item();
         }
-        out[v] = sum;
+        out(v) = sum;
         idx[nd - 1] = 0;
         for (size_t d = nd - 1; d-- > 0; ) {
             ++idx[d];
@@ -1934,7 +1973,7 @@ Array<T> Array<T>::dot_scalar(const Array& other) const {
 
 template<typename T>
 void Array<T>::_dot(const Array& other) {
-    *this = this->dot(other);
+    this->rebind(this->dot(other));
 }
 
 template<typename T>
@@ -1952,7 +1991,7 @@ void Array<T>::_cross(const Array& other) {
 template<typename T>
 Array<T> Array<T>::operator+(const Array& other) const {
     if (other.shape().numel() == 1 && this->shape().numel() != 1) {
-        return *this + other[0];
+        return *this + other(0).item();
     }
     if (this->_shape != other.shape()) {
         throw std::runtime_error("add: shape mismatch");
@@ -1965,8 +2004,7 @@ Array<T> Array<T>::operator+(const Array& other) const {
     }
     std::vector<size_t> idx(this->ndim(), 0);
     for (size_t t = 0; t < n; ++t) {
-        const Shape s(idx);
-        out[t] = (*this)[s] + other[s];
+        out.data()[t] = ((*this)(idx) + other(idx)).item();
         bump_index(idx, this->_shape);
     }
     return out;
@@ -1975,7 +2013,7 @@ Array<T> Array<T>::operator+(const Array& other) const {
 template<typename T>
 Array<T> Array<T>::operator-(const Array& other) const {
     if (other.shape().numel() == 1 && this->shape().numel() != 1) {
-        return *this - other[0];
+        return *this - other(0).item();
     }
     if (this->_shape != other.shape()) {
         throw std::runtime_error("sub: shape mismatch");
@@ -1988,8 +2026,7 @@ Array<T> Array<T>::operator-(const Array& other) const {
     }
     std::vector<size_t> idx(this->ndim(), 0);
     for (size_t t = 0; t < n; ++t) {
-        const Shape s(idx);
-        out[t] = (*this)[s] - other[s];
+        out(t) = ((*this)(idx) - other(idx)).item();
         bump_index(idx, this->_shape);
     }
     return out;
@@ -1998,7 +2035,7 @@ Array<T> Array<T>::operator-(const Array& other) const {
 template<typename T>
 Array<T> Array<T>::operator*(const Array& other) const {
     if (other.shape().numel() == 1 && this->shape().numel() != 1) {
-        return *this * other[0];
+        return *this * other(0).item();
     }
     if (this->_shape != other.shape()) {
         throw std::runtime_error("mul: shape mismatch");
@@ -2011,8 +2048,7 @@ Array<T> Array<T>::operator*(const Array& other) const {
     }
     std::vector<size_t> idx(this->ndim(), 0);
     for (size_t t = 0; t < n; ++t) {
-        const Shape s(idx);
-        out[t] = (*this)[s] * other[s];
+        out(t) = ((*this)(idx) - other(idx)).item();
         bump_index(idx, this->_shape);
     }
     return out;
@@ -2021,7 +2057,7 @@ Array<T> Array<T>::operator*(const Array& other) const {
 template<typename T>
 Array<T> Array<T>::operator/(const Array& other) const {
     if (other.shape().numel() == 1 && this->shape().numel() != 1) {
-        return *this / other[0];
+        return *this / other(0).item();
     }
     if (this->_shape != other.shape()) {
         throw std::runtime_error("div: shape mismatch");
@@ -2034,8 +2070,7 @@ Array<T> Array<T>::operator/(const Array& other) const {
     }
     std::vector<size_t> idx(this->ndim(), 0);
     for (size_t t = 0; t < n; ++t) {
-        const Shape s(idx);
-        out[t] = (*this)[s] / other[s];
+        out(t) = ((*this)(idx) - other(idx)).item();
         bump_index(idx, this->_shape);
     }
     return out;
@@ -2051,7 +2086,7 @@ Array<T> Array<T>::operator+(T value) const {
     }
     std::vector<size_t> idx(this->ndim(), 0);
     for (size_t t = 0; t < n; ++t) {
-        out[t] = (*this)[Shape(idx)] + value;
+        out.data()[t] = (*this)(idx).item() + value;
         bump_index(idx, this->_shape);
     }
     return out;
@@ -2067,7 +2102,7 @@ Array<T> Array<T>::operator-(T value) const {
     }
     std::vector<size_t> idx(this->ndim(), 0);
     for (size_t t = 0; t < n; ++t) {
-        out[t] = (*this)[Shape(idx)] - value;
+        out.data()[t] = (*this)(idx).item() - value;
         bump_index(idx, this->_shape);
     }
     return out;
@@ -2083,7 +2118,7 @@ Array<T> Array<T>::operator*(T value) const {
     }
     std::vector<size_t> idx(this->ndim(), 0);
     for (size_t t = 0; t < n; ++t) {
-        out[t] = (*this)[Shape(idx)] * value;
+        out.data()[t] = (*this)(idx).item() * value;
         bump_index(idx, this->_shape);
     }
     return out;
@@ -2099,7 +2134,7 @@ Array<T> Array<T>::operator/(T value) const {
     }
     std::vector<size_t> idx(this->ndim(), 0);
     for (size_t t = 0; t < n; ++t) {
-        out[t] = (*this)[Shape(idx)] / value;
+        out.data()[t] = (*this)(idx).item() / value;
         bump_index(idx, this->_shape);
     }
     return out;
@@ -2115,7 +2150,7 @@ Array<T> Array<T>::operator-() const {
     }
     std::vector<size_t> idx(this->ndim(), 0);
     for (size_t t = 0; t < n; ++t) {
-        out[t] = -(*this)[Shape(idx)];
+        out.data()[t] = -(*this)(idx).item();
         bump_index(idx, this->_shape);
     }
     return out;
@@ -2140,6 +2175,8 @@ template<typename T>
 void Array<T>::_div(T value) { _fast_div(*this, value); }
 template<typename T>
 void Array<T>::_neg() { _fast_neg(*this); }
+template<typename T>
+T Array<T>::_sum() const { return _fast_sum(*this); }
 
 template<typename T>
 Array<uint8_t> Array<T>::operator>(T value) const {
@@ -2234,7 +2271,7 @@ size_t Array<T>::count_nonzero() const {
     size_t c = 0;
     std::vector<size_t> idx(this->ndim(), 0);
     for (size_t t = 0; t < n; ++t) {
-        if ((*this)[Shape(idx)] != T{}) {
+        if ((*this)(idx) != T{}) {
             ++c;
         }
         bump_index(idx, this->_shape);
@@ -2278,7 +2315,7 @@ Array<T> Array<T>::masked_select(const Array<uint8_t>& mask) const {
     std::vector<size_t> idx(mnd, 0);
     size_t k = 0;
     for (size_t t = 0; t < n_mask; ++t) {
-        if (mask[Shape(idx)]) {
+        if (mask(idx)) {
             copy_slab(out, k, *this, idx);
             ++k;
         }
@@ -2363,7 +2400,7 @@ void Array<T>::masked_fill(const Array<uint8_t>& mask, T value) {
     }
     std::vector<size_t> idx(mnd, 0);
     for (size_t t = 0; t < n_mask; ++t) {
-        if (mask[Shape(idx)]) {
+        if (mask(idx)) {
             fill_slab(*this, idx, value);
         }
         bump_index(idx, mask.shape());
@@ -2406,7 +2443,7 @@ void Array<T>::masked_scatter(const Array<uint8_t>& mask, const Array& values) {
     std::vector<size_t> idx(mnd, 0);
     size_t k = 0;
     for (size_t t = 0; t < n_mask; ++t) {
-        if (mask[Shape(idx)]) {
+        if (mask(idx)) {
             write_slab(*this, idx, values, k);
             ++k;
         }
@@ -2522,8 +2559,7 @@ Array<uint8_t> mask_not(const Array<uint8_t>& a) {
     }
     std::vector<size_t> idx(a.ndim(), 0);
     for (size_t t = 0; t < n; ++t) {
-        const Shape s(idx);
-        out[s] = a[s] ? 0 : 1;
+        out(idx) = a(idx) ? 0 : 1;
         bump_index(idx, a.shape());
     }
     return out;
@@ -2532,36 +2568,6 @@ Array<uint8_t> mask_not(const Array<uint8_t>& a) {
 #pragma endregion public math API
 
 #pragma region shape / view API
-
-template<typename T>
-Array<T> Array<T>::operator[](const Slice& s) const {
-    return (*this)[std::vector<Slice>{s}];
-}
-
-template<typename T>
-Array<T> Array<T>::operator[](std::initializer_list<Slice> axes) const {
-    return (*this)[std::vector<Slice>(axes)];
-}
-
-template<typename T>
-Array<T> Array<T>::operator[](const std::vector<Slice>& axes) const {
-    if (axes.size() > this->ndim()) {
-        throw std::runtime_error("slice: more axes than ndim");
-    }
-    std::vector<size_t> new_shape;
-    std::vector<size_t> new_strides;
-    new_shape.reserve(this->ndim());
-    new_strides.reserve(this->ndim());
-    size_t offset = this->_offset;
-    for (size_t d = 0; d < this->ndim(); ++d) {
-        const Slice sl = (d < axes.size()) ? axes[d] : Slice();
-        const Slice::Resolved r = sl.resolve(this->_shape[d]);
-        offset += r.start * this->_strides[d];
-        new_shape.push_back(r.length);
-        new_strides.push_back(this->_strides[d] * r.step);
-    }
-    return Array<T>(this->_data, Shape(new_shape), Shape(new_strides), offset);
-}
 
 template<typename T>
 Array<T> Array<T>::view(const Shape& view_shape) const {
@@ -2597,7 +2603,7 @@ void Array<T>::_contiguous() {
     if (this->_is_contiguous) {
         return;
     }
-    *this = copy_to_contiguous(*this, this->_shape);
+    this->rebind(copy_to_contiguous(*this, this->_shape));
 }
 
 template<typename T>
@@ -2684,23 +2690,256 @@ Array<T> Array<T>::unsqueeze(const size_t axis) const {
 }
 
 template<typename T>
-void Array<T>::_view(const Shape& new_shape) { *this = this->view(new_shape); }
+void Array<T>::_view(const Shape& new_shape) { this->rebind(this->view(new_shape)); }
 template<typename T>
-void Array<T>::_reshape(const Shape& new_shape) { *this = this->reshape(new_shape); }
+void Array<T>::_reshape(const Shape& new_shape) { this->rebind(this->reshape(new_shape)); }
 template<typename T>
-void Array<T>::_flatten() { *this = this->flatten(); }
+void Array<T>::_flatten() { this->rebind(this->flatten()); }
 template<typename T>
-void Array<T>::_transpose() { *this = this->transpose(); }
+void Array<T>::_transpose() { this->rebind(this->transpose()); }
 template<typename T>
-void Array<T>::_permute(const Shape& axes) { *this = this->permute(axes); }
+void Array<T>::_permute(const Shape& axes) { this->rebind(this->permute(axes)); }
 template<typename T>
-void Array<T>::_squeeze(const size_t axis) { *this = this->squeeze(axis); }
+void Array<T>::_squeeze(const size_t axis) { this->rebind(this->squeeze(axis)); }
 template<typename T>
-void Array<T>::_unsqueeze(const size_t axis) { *this = this->unsqueeze(axis); }
+void Array<T>::_unsqueeze(const size_t axis) { this->rebind(this->unsqueeze(axis)); }
 
 #pragma endregion shape / view API
 
+#pragma region indexing API
+
+template<typename T>
+Array<T> Array<T>::index(const std::vector<Index>& spec) const {
+    // NumPy allows at most one '...' (Ellipsis) and at most ndim axis-consuming items ('Int' or 'Slice'). 
+    // 'NewAxis' ('None' in NumPy) inserts a size-1 axis and does not consume an existing axis.
+    size_t n_ellipsis = 0;
+    size_t n_consumed = 0;
+    for (const auto& item : spec) {
+        if (item.kind == Index::Kind::Ellipsis) {
+            ++n_ellipsis;
+        } else if (item.kind == Index::Kind::Int || item.kind == Index::Kind::Slice) {
+            ++n_consumed;
+        }
+    }
+    if (n_ellipsis > 1) {
+        throw std::runtime_error("index: only one ellipsis allowed");
+    }
+    if (n_consumed > this->_shape.ndim()) {
+        throw std::runtime_error("index: too many indices");
+    }
+
+    // Expand Ellipsis into explicit full slices (':' on remaining axes).
+    // Example: shape (4, 5, 6), spec {ELLIPSIS, -1}:
+    //      n_consumed = 1 ('-1'), missing axes = 3 - 1 = 2 -> axes 0 and 1
+    //      become full slices, followed by '-1' on axis 2.
+    std::vector<Index> full_spec;
+    full_spec.reserve(spec.size() + this->_shape.ndim());
+    size_t ell_axis = 0;
+    for (const Index& item : spec) {
+        if (item.kind == Index::Kind::Ellipsis) {
+            const size_t n_missing = this->_shape.ndim() - n_consumed;
+            for (size_t i = 0; i < n_missing; ++i) {
+                const auto dim_i = static_cast<std::ptrdiff_t>(this->_shape[ell_axis + i]);
+                full_spec.push_back(Index::slice(0, dim_i, 1));
+            }
+            ell_axis += n_missing;
+        } else {
+            if (item.kind == Index::Kind::Int || item.kind == Index::Kind::Slice) {
+                ++ell_axis;
+            }
+            full_spec.push_back(item);
+        }
+    }
+
+    // Walk through 'full_spec' and build the new view's offset, shape, and strides.
+    // Use signed 'std::ptrdiff_t' for index/slice/stride math so negative indices and negative steps never underflow unsigned 'size_t'.
+    size_t axis = 0;
+    auto new_offset = static_cast<std::ptrdiff_t>(this->_offset);
+    std::vector<size_t> new_shape;
+    std::vector<std::ptrdiff_t> new_strides;
+
+    for (const Index& item : full_spec) {
+        if (item.kind == Index::Kind::NewAxis) {
+            // Inserts a new axis of length 1 without advancing 'axis'.
+            // Stride 0 means moving along this length-1 axis stays at the same element.
+            // Example: shape (3, 4) with {ALL, NEWAXIS, ALL} -> shape (3, 1, 4).
+            new_shape.push_back(1);
+            new_strides.push_back(0);
+
+        } else if (item.kind == Index::Kind::Int) {
+            // Selects a single element along 'axis' and drops that axis from output shape.
+            // Example: dim = 5, stride = 4, item.value = -1 -> idx = 4, offset += 4 * 4 = 16; axis is not pushed to 'new_shape'.
+            const auto dim = static_cast<std::ptrdiff_t>(this->_shape[axis]);
+            const auto stride = static_cast<std::ptrdiff_t>(this->_strides[axis]);
+            std::ptrdiff_t idx = item.value;
+
+            if (idx < 0) {
+                idx += dim; // negative index counts backward from the end
+            }
+            if (idx < 0 || idx >= dim) {
+                throw std::runtime_error("index: index out of bounds");
+            }
+
+            new_offset += idx * stride;
+            ++axis;
+
+        } else if (item.kind == Index::Kind::Slice) {
+            // Extracts a strided range along 'axis' while keeping the axis in output shape.
+            const auto dim = static_cast<std::ptrdiff_t>(this->_shape[axis]);
+            const auto stride = static_cast<std::ptrdiff_t>(this->_strides[axis]);
+            const std::ptrdiff_t step = item.step;
+
+            if (step == 0) {
+                throw std::runtime_error("index: slice step cannot be zero");
+            }
+
+            std::ptrdiff_t start = 0;
+            std::ptrdiff_t stop = 0;
+            std::ptrdiff_t length = 0;
+
+            if (step > 0) {
+                // Positive step walks forward from 'start' up to (but not including) 'stop'.
+                // Example: dim = 6, slice(1, 5, 2) -> start = 1, stop = 5, step = 2
+                //          -> indices 1, 3 -> length = (5 - 1 + 2 - 1) / 2 = 2.
+                start = item.start.has_value() ? *item.start : 0;
+                stop  = item.stop.has_value()  ? *item.stop  : dim;
+
+                if (start < 0) start += dim;
+                if (stop  < 0) stop  += dim;
+
+                // Clamp to [0, dim] so out-of-range bounds behave like NumPy instead of
+                // reading before the buffer or over-counting elements.
+                if (start < 0)   start = 0;
+                if (start > dim) start = dim;
+                if (stop  < 0)   stop  = 0;
+                if (stop  > dim) stop  = dim;
+
+                if (start < stop) {
+                    length = (stop - start + step - 1) / step;
+                } else {
+                    length = 0; // empty slice, e.g. slice(4, 2, 1)
+                }
+            } else {
+                // Negative step walks backward from 'start' down to (but not including) 'stop'.
+                // Defaults: start -> dim - 1 (last element), stop -> -1 (one past index 0).
+                // Example: dim = 4, slice(nullopt, nullopt, -1) ([::-1]) ->
+                //          start = 3, stop = -1, k = 1 -> length = (3 - (-1) + 0) / 1 = 4, visiting indices 3, 2, 1, 0.
+                start = dim - 1;
+                stop = -1;
+                if (item.start) { start = *item.start; if (start < 0) start += dim; }
+                if (item.stop)  { stop  = *item.stop;  if (stop  < 0) stop  += dim; }
+
+                // Clamp to [-1, dim - 1] so 'stop = -1' remains valid and indices never exceed the valid range on either end.
+                if (start < -1)        start = -1;
+                if (start > dim - 1)   start = dim - 1;
+                if (stop  < -1)        stop  = -1;
+                if (stop  > dim - 1)   stop  = dim - 1;
+
+                const std::ptrdiff_t k = -step; // positive step magnitude
+                if (start > stop) {
+                    length = (start - stop + k - 1) / k;
+                } else {
+                    length = 0; // empty descending slice, e.g. slice(1, 3, -1)
+                }
+            }
+
+            // Advance offset to the first selected element when the slice is non-empty.
+            // New stride along this axis is 'stride * step' (negative when 'step < 0').
+            if (length > 0) {
+                new_offset += start * stride;
+            }
+            new_shape.push_back(static_cast<size_t>(length));
+            new_strides.push_back(stride * step);
+            ++axis;
+        }
+    }
+
+    // Preserve any remaining trailing axes unchanged (implicit ':' at the end).
+    // Example: a 3D array with 'spec = {0}' consumes axis 0 and keeps axes 1 and 2.
+    while (axis < this->_shape.ndim()) {
+        new_shape.push_back(this->_shape[axis]);
+        new_strides.push_back(static_cast<std::ptrdiff_t>(this->_strides[axis]));
+        ++axis;
+    }
+
+    if (new_offset < 0) {
+        throw std::runtime_error("index: computed negative data offset");
+    }
+
+    if (new_shape.empty()) { // all axes indexed: keep a single element as shape (1,)
+        new_shape.push_back(1);
+        new_strides.push_back(1);
+    }
+
+    // Note: if your 'Shape' type stores 'size_t' for strides, convert 'new_strides'
+    // to 'std::vector<size_t>' or update 'Shape' to hold 'std::ptrdiff_t' strides so negative strides from reversed slices are preserved accurately.
+    return Array<T>(
+        this->_data,
+        Shape(new_shape),
+        Shape(std::vector<size_t>(new_strides.begin(), new_strides.end())),
+        static_cast<size_t>(new_offset)
+    );
+}
+
+template<typename T>
+T Array<T>::item() const {
+    if (_shape.numel() != 1) {
+        throw std::runtime_error("item: array must contain exactly one element");
+    }
+    return this->data()[0];
+}
+
+
+
+#pragma endregion indexing API
+
 #pragma endregion math operations
+
+#pragma region assignment operators
+
+template<typename T>
+Array<T>& Array<T>::operator=(const Array& other) {
+    if (this == &other)
+        return *this;
+
+    if (this->_shape != other._shape)
+        throw std::invalid_argument("Shape mismatch in Array assignment");
+
+    // real copy, so overlapping views are safe
+    const Array<T> temp = other.contiguous();
+    const T* src = temp.data();
+    T* dst = this->_data->ptr(); // no offset here, it is added below
+
+    std::vector<size_t> idx(this->ndim(), 0);
+    for (size_t i = 0; i < this->_shape.numel(); ++i) {
+        size_t dst_offset = this->_offset;
+        for (size_t d = 0; d < this->ndim(); ++d) {
+            dst_offset += idx[d] * this->_strides[d];
+        }
+        dst[dst_offset] = src[i];
+        bump_index(idx, this->_shape);
+    }
+    return *this;
+}
+
+template<typename T>
+Array<T>& Array<T>::operator=(const T& value) {
+    const T v = value; // value may point into this array
+    T* dst = this->_data->ptr();
+
+    std::vector<size_t> idx(this->ndim(), 0);
+    for (size_t i = 0; i < this->_shape.numel(); ++i) {
+        size_t dst_offset = this->_offset;
+        for (size_t d = 0; d < this->ndim(); ++d) {
+            dst_offset += idx[d] * this->_strides[d];
+        }
+        dst[dst_offset] = v;
+        bump_index(idx, this->_shape);
+    }
+    return *this;
+}
+
+#pragma region assignment operators
 
 template class Array<float>;
 template class Array<double>;

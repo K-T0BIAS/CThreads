@@ -5,6 +5,7 @@
 #include <pybind11/stl.h>
 
 #include "../headers/linalg/array.hpp"
+#include "../headers/linalg/index.hpp"
 #include "../headers/linalg/shape.hpp"
 #include "../headers/linalg/slice.hpp"
 
@@ -25,24 +26,6 @@ inline std::vector<size_t> shape_dims(const cthreads::linalg::Shape& s) {
     return out;
 }
 
-inline cthreads::linalg::Slice slice_from_py(py::slice sl, size_t dim) {
-    py::ssize_t start = 0;
-    py::ssize_t stop = 0;
-    py::ssize_t step = 0;
-    py::ssize_t slicelength = 0;
-    if (!sl.compute(static_cast<py::ssize_t>(dim), &start, &stop, &step, &slicelength)) {
-        throw py::error_already_set();
-    }
-    if (step < 1) {
-        throw std::runtime_error("slice: step must be >= 1");
-    }
-    return cthreads::linalg::Slice(
-        static_cast<size_t>(start),
-        static_cast<size_t>(stop),
-        static_cast<size_t>(step)
-    );
-}
-
 inline size_t norm_index(py::ssize_t i, size_t dim) {
     py::ssize_t ii = i;
     if (ii < 0) {
@@ -52,6 +35,63 @@ inline size_t norm_index(py::ssize_t i, size_t dim) {
         throw py::index_error("index out of range");
     }
     return static_cast<size_t>(ii);
+}
+
+// Python key -> Index list (int, slice, ..., None, or a tuple/list of these)
+inline std::vector<cthreads::linalg::Index> spec_from_py(
+    py::handle key,
+    const cthreads::linalg::Shape& shape
+) {
+    using cthreads::linalg::Index;
+
+    py::object obj = py::reinterpret_borrow<py::object>(key);
+    py::tuple items = (py::isinstance<py::tuple>(key) || py::isinstance<py::list>(key))
+        ? py::tuple(obj)
+        : py::make_tuple(obj);
+
+    // count first: '...' needs to know how many axes the other items use
+    size_t n_consumed = 0;
+    size_t n_ellipsis = 0;
+    for (py::handle h : items) {
+        if (h.is(py::ellipsis())) {
+            ++n_ellipsis;
+        } else if (!h.is_none()) {
+            ++n_consumed;
+        }
+    }
+    if (n_consumed > shape.ndim() || n_ellipsis > 1) {
+        throw py::index_error("invalid index: too many indices or more than one '...'");
+    }
+
+    std::vector<Index> spec;
+    size_t axis = 0;
+    for (py::handle h : items) {
+        if (h.is_none()) {
+            spec.emplace_back(cthreads::linalg::NEWAXIS);
+        } else if (h.is(py::ellipsis())) {
+            spec.emplace_back(cthreads::linalg::ELLIPSIS);
+            axis += shape.ndim() - n_consumed;
+        } else if (py::isinstance<py::int_>(h)) {
+            // raises IndexError, which Python's for-loop needs to stop
+            spec.emplace_back(norm_index(h.cast<py::ssize_t>(), shape[axis]));
+            ++axis;
+        } else if (py::isinstance<py::slice>(h)) {
+            Index item = Index::slice(0, 0, 1);
+            item.start.reset(); // unset = Python's None
+            item.stop.reset();
+            const py::object start = h.attr("start");
+            const py::object stop = h.attr("stop");
+            const py::object step = h.attr("step");
+            if (!start.is_none()) item.start = start.cast<std::ptrdiff_t>();
+            if (!stop.is_none()) item.stop = stop.cast<std::ptrdiff_t>();
+            item.step = step.is_none() ? 1 : step.cast<std::ptrdiff_t>();
+            spec.push_back(item);
+            ++axis;
+        } else {
+            throw py::type_error("array index must be int, slice, ..., None, or a tuple of those");
+        }
+    }
+    return spec;
 }
 
 template<typename T>
@@ -79,9 +119,8 @@ inline void fill_from_nested(
     std::vector<size_t>& idx,
     size_t dim
 ) {
-    using cthreads::linalg::Shape;
     if (dim == a.ndim()) {
-        a[Shape(idx)] = obj.cast<T>();
+        a(idx) = obj.cast<T>();
         return;
     }
     py::sequence seq = obj.cast<py::sequence>();
@@ -100,12 +139,11 @@ inline py::object to_nested(
     std::vector<size_t>& idx,
     size_t dim
 ) {
-    using cthreads::linalg::Shape;
     if (dim == a.ndim()) {
         if constexpr (std::is_same_v<T, uint8_t>) {
-            return py::bool_(static_cast<bool>(a[Shape(idx)]));
+            return py::bool_(a(idx).item() != 0);
         } else {
-            return py::cast(a[Shape(idx)]);
+            return py::cast(a(idx).item());
         }
     }
     py::list out;
@@ -118,77 +156,34 @@ inline py::object to_nested(
 
 template<typename T>
 inline py::object array_getitem(cthreads::linalg::Array<T>& self, py::handle key) {
-    using Arr = cthreads::linalg::Array<T>;
-    using Shape = cthreads::linalg::Shape;
-    using Slice = cthreads::linalg::Slice;
-
-    if (py::isinstance<py::int_>(key)) {
-        const size_t i = norm_index(key.cast<py::ssize_t>(), self.shape()[0]);
-        if (self.ndim() == 1) {
-            return py::cast(self[Shape(std::vector<size_t>{i})]);
-        }
-        Arr row = self[Slice(i, i + 1)];
-        return py::cast(row.squeeze(0));
+    using Mask = cthreads::linalg::Array<uint8_t>;
+    if (py::isinstance<Mask>(key)) {
+        return py::cast(self.masked_select(key.cast<Mask>()));
     }
 
-    if (py::isinstance<py::slice>(key)) {
-        return py::cast(self[slice_from_py(key.cast<py::slice>(), self.shape()[0])]);
+    const auto spec = spec_from_py(key, self.shape());
+    bool full_int = spec.size() == self.ndim();
+    for (const auto& item : spec) {
+        full_int = full_int && item.kind == cthreads::linalg::Index::Kind::Int;
     }
 
-    if (py::isinstance<cthreads::linalg::Array<uint8_t>>(key)) {
-        return py::cast(self.masked_select(key.cast<cthreads::linalg::Array<uint8_t>>()));
+    auto view = self.index(spec);
+    if (full_int) {
+        if constexpr (std::is_same_v<T, uint8_t>) {
+            return py::bool_(view.item() != 0); // mask[i, j] -> Python bool
+        } else {
+            return py::cast(view.item()); // a[i, j] -> Python number
+        }
     }
-
-    if (py::isinstance<py::tuple>(key) || py::isinstance<py::list>(key)) {
-        py::sequence seq = key.cast<py::sequence>();
-        const size_t n = static_cast<size_t>(seq.size());
-        bool all_int = true;
-        bool all_slice = true;
-        for (size_t i = 0; i < n; ++i) {
-            py::handle h = seq[i];
-            const bool is_int = py::isinstance<py::int_>(h);
-            const bool is_sl = py::isinstance<py::slice>(h);
-            all_int = all_int && is_int;
-            all_slice = all_slice && is_sl;
-        }
-        if (all_int && n == self.ndim()) {
-            std::vector<size_t> idx(n);
-            for (size_t i = 0; i < n; ++i) {
-                idx[i] = norm_index(seq[i].cast<py::ssize_t>(), self.shape()[i]);
-            }
-            return py::cast(self[Shape(idx)]);
-        }
-        std::vector<Slice> axes;
-        std::vector<size_t> squeeze_axes;
-        axes.reserve(n);
-        for (size_t i = 0; i < n; ++i) {
-            py::handle h = seq[i];
-            if (py::isinstance<py::slice>(h)) {
-                axes.push_back(slice_from_py(h.cast<py::slice>(), self.shape()[i]));
-            } else if (py::isinstance<py::int_>(h)) {
-                const size_t ii = norm_index(h.cast<py::ssize_t>(), self.shape()[i]);
-                axes.push_back(Slice(ii, ii + 1));
-                squeeze_axes.push_back(i);
-            } else {
-                throw py::type_error("array index must be int, slice, or a tuple of those");
-            }
-        }
-        Arr view = self[axes];
-        for (size_t k = squeeze_axes.size(); k-- > 0; ) {
-            view = view.squeeze(squeeze_axes[k]);
-        }
-        return py::cast(std::move(view));
-    }
-
-    throw py::type_error("array index must be int, slice, or a tuple of those");
+    return py::cast(std::move(view));
 }
 
 template<typename T>
 inline void array_setitem(cthreads::linalg::Array<T>& self, py::handle key, py::handle value) {
     using Arr = cthreads::linalg::Array<T>;
-    using Shape = cthreads::linalg::Shape;
-    if (py::isinstance<cthreads::linalg::Array<uint8_t>>(key)) {
-        auto mask = key.cast<cthreads::linalg::Array<uint8_t>>();
+    using Mask = cthreads::linalg::Array<uint8_t>;
+    if (py::isinstance<Mask>(key)) {
+        auto mask = key.cast<Mask>();
         if (py::isinstance<Arr>(value)) {
             self.masked_scatter(mask, value.cast<Arr>());
         } else {
@@ -196,23 +191,13 @@ inline void array_setitem(cthreads::linalg::Array<T>& self, py::handle key, py::
         }
         return;
     }
-    if (py::isinstance<py::int_>(key) && self.ndim() == 1) {
-        const size_t i = norm_index(key.cast<py::ssize_t>(), self.shape()[0]);
-        self[Shape(std::vector<size_t>{i})] = value.cast<T>();
-        return;
+
+    Arr view = self.index(spec_from_py(key, self.shape()));
+    if (py::isinstance<Arr>(value)) {
+        view = value.cast<Arr>(); // copies elements into the view (same shape)
+    } else {
+        view = value.cast<T>();   // fills the view
     }
-    if (py::isinstance<py::tuple>(key) || py::isinstance<py::list>(key)) {
-        py::sequence seq = key.cast<py::sequence>();
-        if (static_cast<size_t>(seq.size()) == self.ndim()) {
-            std::vector<size_t> idx(self.ndim());
-            for (size_t i = 0; i < self.ndim(); ++i) {
-                idx[i] = norm_index(seq[i].cast<py::ssize_t>(), self.shape()[i]);
-            }
-            self[Shape(idx)] = value.cast<T>();
-            return;
-        }
-    }
-    throw py::type_error("item assignment requires a full integer index or a boolean mask");
 }
 
 inline void require_numpy() {
