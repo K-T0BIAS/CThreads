@@ -645,7 +645,7 @@ def test_pool_stop_drops_queued_jobs(pool_kernels):
     from cthreads import ThreadPool
 
     # Keep one worker busy with side-effecting work; extras stay queued.
-    busy_n = 2_000_000
+    busy_n = 50_000_000
     sink: list[int] = []
     pool = ThreadPool(1).start()
     try:
@@ -687,7 +687,7 @@ def test_pool_stop_drops_queued_jobs(pool_kernels):
 def test_pool_restart_does_not_rerun_old_queue(pool_kernels):
     from cthreads import ThreadPool
 
-    busy_n = 2_000_000
+    busy_n = 50_000_000
     sink: list[int] = []
     pool = ThreadPool(1).start()
     try:

@@ -319,17 +319,30 @@ def test_pool_group_shared_workers(shared_kernels):
 def test_two_pools_do_not_share_host_state(shared_kernels):
     """Same Python list passed to two pools must not double-bump via one SharedHost."""
     from cthreads import ThreadPool
+    from cthreads.sync import Event
 
     head = [0]
+    entered_a = Event()
+    entered_b = Event()
+    release = Event()
+
     pool_a = ThreadPool(2).start()
     pool_b = ThreadPool(2).start()
     try:
-        ja = pool_a.submit(shared_kernels.bump_zero, head)
-        jb = pool_b.submit(shared_kernels.bump_zero, head)
+        ja = pool_a.submit(shared_kernels.bump_zero_hold, head, entered_a, release)
+        jb = pool_b.submit(shared_kernels.bump_zero_hold, head, entered_b, release)
+
+        # Wait until both pools have promoted `head` (at 0) and bumped their own host state to 1,
+        # before either job is allowed to finish and demote back to `head`.
+        entered_a.wait()
+        entered_b.wait()
+        release.set()
+
         ja.join()
         jb.join()
         assert head[0] == 1
     finally:
+        release.set()
         pool_a.stop()
         pool_b.stop()
 
