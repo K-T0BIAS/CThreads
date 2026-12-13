@@ -8,8 +8,10 @@
 #include <memory>
 #include <stdexcept>
 #include <vector>
+#include "index.hpp"
 
 namespace cthreads::linalg {
+
 
     template<typename T>
     class Array {
@@ -19,6 +21,14 @@ namespace cthreads::linalg {
             Shape _strides;   // element strides; default = shape.strides() (last axis contiguous)
             bool _is_contiguous; // true iff _strides == _shape.strides() (AVX2 kernels require this)
             size_t _offset = 0; // element offset into _data (slices / dropped axes)
+
+            void rebind(const Array& o) { // point this array at o's storage and layout
+                this->_data = o._data;
+                this->_shape = o._shape;
+                this->_strides = o._strides;
+                this->_is_contiguous = o._is_contiguous;
+                this->_offset = o._offset;
+            }
 
         public:
             // Allocates a dense row-major buffer: last dim is contiguous (vectors),
@@ -64,23 +74,11 @@ namespace cthreads::linalg {
                 _is_contiguous(other._is_contiguous),
                 _offset(other._offset) {}
 
-            Array& operator=(const Array& other) {
-                this->_shape = other._shape;
-                this->_strides = other._strides;
-                this->_data = other._data;
-                this->_is_contiguous = other._is_contiguous;
-                this->_offset = other._offset;
-                return *this;
-            }
+            Array& operator=(const Array<T>& other);
+            Array& operator=(Array&& other) { return *this = static_cast<const Array&>(other); }
 
-            Array& operator=(Array&& other) noexcept {
-                this->_shape = std::move(other._shape);
-                this->_strides = std::move(other._strides);
-                this->_data = std::move(other._data);
-                this->_is_contiguous = other._is_contiguous;
-                this->_offset = other._offset;
-                return *this;
-            }
+            Array& operator=(const T& other);
+            Array& operator=(const T&& other) { return *this = static_cast<const T&>(other); }
 
             size_t size() const { return this->_data->size(); }
             size_t ndim() const { return this->_shape.size(); }
@@ -97,26 +95,19 @@ namespace cthreads::linalg {
 
             public:
 
-            T& operator[](const Shape& index) {
-                return (*this->_data)[this->get_index(index)];
-            }
-            const T& operator[](const Shape& index) const {
-                return (*this->_data)[this->get_index(index)];
-            }
+            // NumPy-style indexing (views unless stated)
+            Array index(const std::vector<Index>& spec) const; // ints, slices, ellipsis, newaxis
+            Array index(std::initializer_list<Index> spec) const { return this->index(std::vector<Index>(spec)); }
 
-            // Flat index relative to this view (data()[index]); valid when C-contiguous.
-            T& operator[](size_t index) {
-                return (*this->_data)[this->_offset + index];
+            // a(ALL, 0, ELLIPSIS) == a[:, 0, ...], a(ELLIPSIS, 3) == a[..., 3]
+            template<typename... Items>
+            Array operator()(const Items&... items) const { return this->index(std::vector<Index>{Index(items)...});}
+            Array operator()(const std::vector<size_t>& idx) const {
+                return this->index(std::vector<Index>(idx.begin(), idx.end())); // each size_t becomes an Int index
             }
-            const T& operator[](size_t index) const {
-                return (*this->_data)[this->_offset + index];
-            }
-
-            // Zero-copy slice. Single Slice applies to axis 0; remaining axes stay full.
-            Array operator[](const Slice& s) const;
-            Array operator[](const std::vector<Slice>& axes) const;
-            Array operator[](std::initializer_list<Slice> axes) const;
-
+            // leading-axis indexing, chainable: a[{ALL, 0}] ([All, 0] is only available in c++23)
+            Array operator[](std::initializer_list<Index> spec) const { return this->index(std::vector<Index>(spec)); }
+            
             // Boolean prefix mask (numpy-style, no broadcast):
             //   mask.shape == this.shape[:mask.ndim]
             //   result.shape == (count_true,) + this.shape[mask.ndim:]
@@ -124,6 +115,7 @@ namespace cthreads::linalg {
             Array masked_select(const Array<uint8_t>& mask) const;
             void masked_fill(const Array<uint8_t>& mask, T value);
             void masked_scatter(const Array<uint8_t>& mask, const Array& values);
+            T item() const;
 
             private: 
 
@@ -183,6 +175,16 @@ namespace cthreads::linalg {
 
             Array operator-() const; // negation of an array-> interal fallback on _fast_neg
 
+            Array& operator+=(const Array& other) { _add(other); return *this; }
+            Array& operator-=(const Array& other) { _sub(other); return *this; }
+            Array& operator*=(const Array& other) { _mul(other); return *this; }
+            Array& operator/=(const Array& other) { _div(other); return *this; }
+
+            Array& operator+=(T value) { _add(value); return *this; }
+            Array& operator-=(T value) { _sub(value); return *this; }
+            Array& operator*=(T value) { _mul(value); return *this; }
+            Array& operator/=(T value) { _div(value); return *this; }
+
             Array matmul(const Array& other, bool parallel = false) const; // matrix multiplication; parallel=true panel-threads large GEMMs
             Array matmul_scalar(const Array& other) const; // elementwise/naive GEMM (bench baseline) (should not be used for the py side bindings, use matmul instead)
             Array dot(const Array& other) const;
@@ -203,6 +205,7 @@ namespace cthreads::linalg {
             void _div(T value);
 
             void _neg();
+            T _sum() const;
 
             Array<uint8_t> operator>(T value) const;
             Array<uint8_t> operator<(T value) const;
@@ -216,6 +219,12 @@ namespace cthreads::linalg {
             Array<uint8_t> operator<=(const Array& other) const;
             Array<uint8_t> operator==(const Array& other) const;
             Array<uint8_t> operator!=(const Array& other) const;
+            
+            // only exists for Array<uint8_t>; true if any element is nonzero
+            template<typename U = T, std::enable_if_t<std::is_same_v<U, uint8_t>, int> = 0>
+            explicit operator bool() const {
+                return this->count_nonzero() > 0;
+            }
 
             size_t count_nonzero() const;
 
@@ -237,6 +246,7 @@ namespace cthreads::linalg {
             static void _fast_mul(Array& lhs, T value);
             static void _fast_div(Array& lhs, T value);
             static void _fast_neg(Array& lhs);
+            static T _fast_sum(const Array& lhs);
 
 #pragma endregion math operations
 

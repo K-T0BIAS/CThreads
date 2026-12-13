@@ -60,6 +60,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libvulkan-dev vulkan-tools
 
+      - name: Ensure unzip is on PATH (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null 2>&1; then
+            if [ -x "/c/Program Files/Git/usr/bin/unzip.exe" ]; then
+              echo "/c/Program Files/Git/usr/bin" >> "$GITHUB_PATH"
+            elif command -v choco >/dev/null 2>&1; then
+              choco install unzip -y --no-progress
+            fi
+          fi
+
       - name: Install Vulkan SDK (Windows)
         if: runner.os == 'Windows'
         uses: humbletim/setup-vulkan-sdk@v1.2.1

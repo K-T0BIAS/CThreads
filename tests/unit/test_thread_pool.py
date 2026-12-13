@@ -481,7 +481,7 @@ def test_pool_group_await(pool_kernels):
 def test_pool_queue_limit_rejects(pool_kernels):
     from cthreads import ThreadPool
 
-    busy_n = 2_000_000
+    busy_n = 50_000_000
     sink: list[int] = []
     pool = ThreadPool(1, queue_limit=1).start()
     try:
